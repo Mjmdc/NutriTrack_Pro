@@ -86,7 +86,7 @@ function exportLogRefeicoesCSV() {
   allDates.forEach(dateBR => {
     const items = STATE.logsByDate[dateBR] || [];
     items.forEach(it => {
-      const f = findFood(it.foodId);
+      const f = findFood(it.foodId) || it.foodSnapshot;
       if (!f) return;
       const ratio = (parseFloat(it.grams) || 0) / 100;
       const row = [
@@ -94,7 +94,7 @@ function exportLogRefeicoesCSV() {
         it.meal,
         f.name,
         f.cat || "7. Refeição Social / Estimada",
-        f.src || "App",
+        f.src || (it.origem === "quick_add" ? "Quick Add" : "App"),
         formatDecBR(it.grams, 1),
         Math.round(f.kcal * ratio),
         formatDecBR(f.p * ratio, 1),
@@ -201,7 +201,7 @@ function copyGeminiContext(activeDateBR) {
     const mItems = logs.filter(x => x.meal === m);
     if (mItems.length === 0) return `- ${m}: (vazio)`;
     const desc = mItems.map(it => {
-      const f = findFood(it.foodId);
+      const f = findFood(it.foodId) || it.foodSnapshot;
       return f ? `${f.name} (${it.grams}g)` : `${it.foodId} (${it.grams}g)`;
     }).join(" + ");
     return `- ${m}: ${desc}`;

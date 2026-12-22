@@ -11,16 +11,31 @@ let selectedLancarCat = "ALL";
 let selectedDbFilter = "ALL";
 let stagedItems = [];
 let salvaMetaFraction = 0.5; // 25%, 50% ou 100%
+let hudMode = "remain"; // "remain" | "eaten" (H1)
 
 let selectedWeightPeriod = "noite";
 let selectedWeightWindow = 360;
 
-// Modais de Combos / Porções / Edição de Item
+// Modais de Combos / Porções / Edição de Item / Batch 2
 let editingComboIdx = null;
 let modalComboWorkingItems = [];
 let pendingDeleteComboIdx = null;
 let portionComboIdx = null;
 let editingLogRef = null; // { dateBR, logKey }
+let launchInputMode = "grams"; // "grams" | "p" | "c" | "g" (L1)
+let editingCustomFoodId = null; // B1
+let pendingFoodBarcode = ""; // L6
+let pendingFoodSrc = "Seu Item"; // L6
+let barcodeStream = null;
+let barcodeScanTimer = null;
+let barcodeScanActive = false;
+
+window.addEventListener("pagehide", () => {
+  if (typeof stopBarcodeCamera === "function") stopBarcodeCamera();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && typeof stopBarcodeCamera === "function") stopBarcodeCamera();
+});
 
 // Chips limpos na aba Lançar (zero emojis)
 const LANCAR_CHIPS = [
@@ -67,6 +82,12 @@ window.addEventListener("DOMContentLoaded", () => {
   if (typeof initSyncClient === "function") initSyncClient();
 });
 
+function hapticTap(pattern = 12) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch (e) {}
+}
+
 function showToast(msg) {
   const t = document.getElementById("toast");
   if (!t) return;
@@ -74,6 +95,30 @@ function showToast(msg) {
   t.classList.add("show");
   clearTimeout(window._ntToastTimer);
   window._ntToastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+}
+
+function showUndoToast(msg, onUndo) {
+  const t = document.getElementById("toast");
+  if (!t) return;
+  t.innerHTML = `${escapeHtml(msg)} <button type="button" class="toast-undo-btn" id="btn-toast-undo">Desfazer</button>`;
+  t.classList.add("show");
+  const btn = document.getElementById("btn-toast-undo");
+  if (btn) {
+    btn.onclick = () => {
+      clearTimeout(window._ntToastTimer);
+      t.classList.remove("show");
+      hapticTap(16);
+      if (typeof onUndo === "function") onUndo();
+    };
+  }
+  clearTimeout(window._ntToastTimer);
+  window._ntToastTimer = setTimeout(() => t.classList.remove("show"), 4200);
+}
+
+function toggleHudMode() {
+  hudMode = hudMode === "remain" ? "eaten" : "remain";
+  hapticTap(12);
+  renderHUD();
 }
 
 // --- Tema Dark / Light Persistido ---
@@ -231,23 +276,31 @@ function renderHUD() {
   const hudSubEl = document.getElementById("hud-eaten-sub");
   const barKcalEl = document.getElementById("bar-kcal");
 
-  if (diffKcal >= 0) {
-    if (hudTitleEl) hudTitleEl.innerText = "Restante";
+  if (hudMode === "eaten") {
+    if (hudTitleEl) hudTitleEl.innerHTML = 'Consumido <span class="hud-mode-hint">· tocar p/ alternar</span>';
+    if (hudRemainEl) {
+      hudRemainEl.classList.toggle("over", diffKcal < 0);
+      hudRemainEl.innerHTML = `${eatenKcal} <span class="unit">kcal</span>`;
+    }
+    if (hudSubEl) hudSubEl.innerText = diffKcal >= 0 ? `Faltam ${diffKcal} kcal` : `Acima ${Math.abs(diffKcal)} kcal`;
+    if (barKcalEl) barKcalEl.classList.toggle("over", diffKcal < 0);
+  } else if (diffKcal >= 0) {
+    if (hudTitleEl) hudTitleEl.innerHTML = 'Restante <span class="hud-mode-hint">· tocar p/ alternar</span>';
     if (hudRemainEl) {
       hudRemainEl.classList.remove("over");
       hudRemainEl.innerHTML = `${diffKcal} <span class="unit">kcal</span>`;
     }
     if (barKcalEl) barKcalEl.classList.remove("over");
+    if (hudSubEl) hudSubEl.innerText = `${eatenKcal} / ${tgt.kcal}`;
   } else {
-    if (hudTitleEl) hudTitleEl.innerText = "Acima da meta";
+    if (hudTitleEl) hudTitleEl.innerHTML = 'Acima da meta <span class="hud-mode-hint">· tocar p/ alternar</span>';
     if (hudRemainEl) {
       hudRemainEl.classList.add("over");
       hudRemainEl.innerHTML = `${diffKcal} <span class="unit">kcal</span>`;
     }
     if (barKcalEl) barKcalEl.classList.add("over");
+    if (hudSubEl) hudSubEl.innerText = `${eatenKcal} / ${tgt.kcal}`;
   }
-
-  if (hudSubEl) hudSubEl.innerText = `${eatenKcal} / ${tgt.kcal}`;
   if (barKcalEl) {
     barKcalEl.style.width = tgt.kcal > 0 ? Math.min(100, (cur.kcal / tgt.kcal) * 100) + "%" : "0%";
   }
@@ -273,8 +326,139 @@ function renderHUD() {
   }
 
   renderSalvaMetaQ1(tgt, cur);
+  renderCheckinBox(dateBR);
+  renderConsistencyPill();
   renderMealsList(dateBR);
   renderDailyKcalChart(dateBR);
+}
+
+// Consistência 14d (%) sem culpa / streak binário (H5)
+function renderConsistencyPill() {
+  const el = document.getElementById("consistency-pill");
+  if (!el || typeof getConsistencyStats !== "function") return;
+  const st = getConsistencyStats(14);
+  el.innerText = `${st.loggedDays}/14d (${st.loggedPct}%) · P ${st.proteinPct}%`;
+}
+
+// Check-in Diário Leve 10s (H4 + B3 simplificado)
+function renderCheckinBox(dateBR) {
+  const body = document.getElementById("checkin-body");
+  const sumEl = document.getElementById("checkin-summary");
+  if (!body || typeof getWellnessForDate !== "function") return;
+  const w = getWellnessForDate(dateBR);
+
+  const typeLabels = { musculacao: "Musc.", corrida: "Corrida", ambos: "Ambos", descanso: "Descanso" };
+  const parts = [];
+  if (w.workoutType) {
+    let t = typeLabels[w.workoutType] || w.workoutType;
+    if (w.durationMin) t += ` ${w.durationMin}m`;
+    if (w.runKm) t += ` ${w.runKm}km`;
+    if (w.intensity) t += ` (${w.intensity})`;
+    parts.push(t);
+  }
+  if (w.waterMl > 0) parts.push(`${(w.waterMl / 1000).toFixed(2).replace(".", ",")}L`);
+  if (w.sleepH) parts.push(`${w.sleepH}h sono`);
+  if (sumEl) sumEl.innerText = parts.length ? parts.join(" · ") : "Treino · Água · Sono";
+
+  const wTypes = [
+    ["musculacao", "Musculação"],
+    ["corrida", "Corrida"],
+    ["ambos", "Ambos"],
+    ["descanso", "Descanso"]
+  ];
+  const ints = [["leve", "Leve"], ["moderado", "Moderado"], ["intenso", "Intenso"]];
+  const durs = [30, 45, 60, 90];
+  const sleeps = [6, 6.5, 7, 7.5, 8];
+
+  body.innerHTML = `
+    <div class="checkin-row">
+      <div class="checkin-label"><span>Treino do dia</span></div>
+      <div class="checkin-chips">
+        ${wTypes.map(([k, l]) => `<button type="button" class="chk-chip ${w.workoutType === k ? "active" : ""}" onclick="setWellnessField('${dateBR}','workoutType','${k}')">${l}</button>`).join("")}
+      </div>
+    </div>
+    ${w.workoutType && w.workoutType !== "descanso" ? `
+    <div class="checkin-row">
+      <div class="checkin-label"><span>Intensidade</span></div>
+      <div class="checkin-chips">
+        ${ints.map(([k, l]) => `<button type="button" class="chk-chip ${w.intensity === k ? "active" : ""}" onclick="setWellnessField('${dateBR}','intensity','${k}')">${l}</button>`).join("")}
+      </div>
+    </div>
+    <div class="checkin-row">
+      <div class="checkin-label"><span>Duração (min)</span><span class="mono">${w.durationMin ? w.durationMin + " min" : "—"}</span></div>
+      <div class="checkin-chips">
+        ${durs.map(m => `<button type="button" class="chk-chip mono ${w.durationMin === m ? "active" : ""}" onclick="setWellnessField('${dateBR}','durationMin',${m})">${m}m</button>`).join("")}
+        ${(w.workoutType === "corrida" || w.workoutType === "ambos") ? `<input type="number" step="0.1" min="0" class="checkin-inline-input mono" placeholder="km" value="${w.runKm || ""}" onchange="setWellnessNumber('${dateBR}','runKm',this.value)">` : ""}
+      </div>
+    </div>` : ""}
+    <div class="checkin-row">
+      <div class="checkin-label"><span>Água</span><span class="mono" style="color:var(--water-color);">${w.waterMl || 0} ml</span></div>
+      <div class="checkin-chips">
+        <button type="button" class="chk-chip active-water mono" onclick="addWaterMl('${dateBR}', 250)">+250ml</button>
+        <button type="button" class="chk-chip active-water mono" onclick="addWaterMl('${dateBR}', 500)">+500ml</button>
+        ${w.waterMl >= 250 ? `<button type="button" class="chk-chip mono" onclick="addWaterMl('${dateBR}', -250)">-250</button>` : ""}
+      </div>
+    </div>
+    <div class="checkin-row">
+      <div class="checkin-label"><span>Sono</span><span class="mono">${w.sleepH ? w.sleepH + " h" : "—"}</span></div>
+      <div class="checkin-chips">
+        ${sleeps.map(h => `<button type="button" class="chk-chip mono ${w.sleepH === h ? "active" : ""}" onclick="setWellnessField('${dateBR}','sleepH',${h})">${h}h</button>`).join("")}
+      </div>
+    </div>
+    <div class="checkin-row" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+      <div>
+        <div class="checkin-label"><span>Energia</span></div>
+        <div class="checkin-chips">
+          ${[1,2,3,4,5].map(n => `<button type="button" class="chk-chip mono ${w.energy === n ? "active" : ""}" onclick="setWellnessField('${dateBR}','energy',${n})">${n}</button>`).join("")}
+        </div>
+      </div>
+      <div>
+        <div class="checkin-label"><span>Fome</span></div>
+        <div class="checkin-chips">
+          ${[1,2,3,4,5].map(n => `<button type="button" class="chk-chip mono ${w.hunger === n ? "active" : ""}" onclick="setWellnessField('${dateBR}','hunger',${n})">${n}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function setWellnessField(dateBR, field, val) {
+  const w = getWellnessForDate(dateBR, true);
+  w[field] = w[field] === val ? (field === "waterMl" ? 0 : (typeof val === "number" ? null : "")) : val;
+  if (field === "workoutType") {
+    if (!w.workoutType || w.workoutType === "descanso") {
+      w.intensity = "";
+      w.durationMin = null;
+      w.runKm = null;
+    } else if (w.workoutType === "musculacao") {
+      w.runKm = null;
+    }
+  }
+  STATE.configDirty = true;
+  hapticTap(12);
+  saveState();
+  renderCheckinBox(dateBR);
+  notifyStateMutated();
+}
+
+function setWellnessNumber(dateBR, field, raw) {
+  const w = getWellnessForDate(dateBR, true);
+  const num = parseFloat(raw);
+  w[field] = isNaN(num) || num <= 0 ? null : Math.round(num * 10) / 10;
+  STATE.configDirty = true;
+  saveState();
+  renderCheckinBox(dateBR);
+  notifyStateMutated();
+}
+
+function addWaterMl(dateBR, delta) {
+  const w = getWellnessForDate(dateBR, true);
+  w.waterMl = Math.max(0, (w.waterMl || 0) + delta);
+  STATE.configDirty = true;
+  hapticTap(12);
+  saveState();
+  renderCheckinBox(dateBR);
+  notifyStateMutated();
 }
 
 // Motor "Salva-Meta de Proteína" (Quadrante 1 >= 19g P / 100 kcal)
@@ -376,22 +560,26 @@ function renderMealsList(dateBR) {
     let itemsHtml = "";
 
     items.forEach(it => {
-      const f = findFood(it.foodId);
+      const f = findFood(it.foodId) || it.foodSnapshot;
       if (f) {
         const ratio = (parseFloat(it.grams) || 0) / 100;
-        const ikcal = Math.round(f.kcal * ratio);
-        const ip = Math.round(f.p * ratio * 10) / 10;
-        mKcal += f.kcal * ratio;
-        mP += f.p * ratio;
-        mC += f.c * ratio;
-        mG += f.g * ratio;
-        const noteStr = it.note ? ` · ${it.note}` : "";
+        const ikcal = Math.round((f.kcal || 0) * ratio);
+        const ip = Math.round((f.p || 0) * ratio * 10) / 10;
+        mKcal += (f.kcal || 0) * ratio;
+        mP += (f.p || 0) * ratio;
+        mC += (f.c || 0) * ratio;
+        mG += (f.g || 0) * ratio;
+        const isQuick = it.origem === "quick_add" || String(it.foodId || "").startsWith("quick_");
+        const noteStr = it.note && !(isQuick && it.note === "Quick Add") ? ` · ${escapeHtml(it.note)}` : "";
+        const subMeta = isQuick && Number(it.grams) === 100
+          ? `Quick Add${noteStr}`
+          : `${it.grams}g${noteStr}`;
         const logKey = String(it.client_id || it.id);
         itemsHtml += `
           <div class="food-item">
             <div class="food-item-clickable" onclick="openEditLogModal('${dateBR}', '${logKey}')">
-              <div class="food-item-name">${f.name}</div>
-              <div class="food-item-sub mono">${it.grams}g${noteStr}</div>
+              <div class="food-item-name">${escapeHtml(f.name || "Alimento")}${isQuick ? '<span class="quick-tag">Rápido</span>' : ""}</div>
+              <div class="food-item-sub mono">${subMeta}</div>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
               <span class="mono" style="font-size:12px; font-weight:700;">${ikcal} <span style="font-weight:500; color:var(--text-muted);">kcal</span> · <span style="color:var(--p-color);">${ip.toFixed(1)}P</span></span>
@@ -416,29 +604,71 @@ function renderMealsList(dateBR) {
         </div>
       </div>
       <div class="meal-content">
-        ${itemsHtml || '<div style="color:var(--text-muted); font-size:12px; padding:10px 0;">Nenhum item registrado.</div>'}
+        ${itemsHtml || `<div class="meal-empty-actions">
+          <span style="color:var(--text-muted); font-size:12px;">Nenhum item.</span>
+          <button type="button" class="btn-mini-pill" onclick="copyMealFromYesterday('${dateBR}', '${mealName}')">+ Repetir ontem</button>
+        </div>`}
       </div>
     `;
     container.appendChild(box);
   });
 }
 
-function delLogItem(dateBR, logKey) {
-  const arr = STATE.logsByDate[dateBR] || [];
-  const match = (x) => String(x.client_id || x.id) === String(logKey);
-  const target = arr.find(match);
-  STATE.logsByDate[dateBR] = arr.filter(x => !match(x));
-  if (target) queueSyncOp("log", "delete", target, false);
+function copyMealFromYesterday(dateBR, mealName) {
+  const yestBR = addDaysBR(dateBR, -1);
+  const prevItems = getLogsForDate(yestBR).filter(x => x.meal === mealName);
+  if (prevItems.length === 0) {
+    showToast(`Nada em ${mealName} ontem (${shortBR(yestBR)})`);
+    return;
+  }
+  if (!STATE.logsByDate[dateBR]) STATE.logsByDate[dateBR] = [];
+  if (!STATE.targetsByDate[dateBR]) STATE.targetsByDate[dateBR] = { ...STATE.activeTarget };
+  prevItems.forEach(src => {
+    const cloned = {
+      ...src,
+      id: Date.now() + Math.random(),
+      client_id: makeClientId("ntl"),
+      date: dateBR,
+      createdAt: new Date().toISOString()
+    };
+    STATE.logsByDate[dateBR].push(cloned);
+    queueSyncOp("log", "upsert", cloned, true);
+  });
+  hapticTap([18, 30, 18]);
   saveState();
   renderHUD();
   notifyStateMutated();
+  showToast(`${prevItems.length} item(ns) copiado(s) de ontem`);
+}
+
+function delLogItem(dateBR, logKey) {
+  const arr = STATE.logsByDate[dateBR] || [];
+  const match = (x) => String(x.client_id || x.id) === String(logKey);
+  const idx = arr.findIndex(match);
+  const target = idx >= 0 ? arr[idx] : null;
+  if (!target) return;
+  STATE.logsByDate[dateBR] = arr.filter(x => !match(x));
+  queueSyncOp("log", "delete", target, false);
+  hapticTap(30);
+  saveState();
+  renderHUD();
+  notifyStateMutated();
+  const f = findFood(target.foodId) || target.foodSnapshot;
+  showUndoToast(`Removido: ${f ? f.name : "item"}`, () => {
+    if (!STATE.logsByDate[dateBR]) STATE.logsByDate[dateBR] = [];
+    STATE.logsByDate[dateBR].splice(Math.min(idx, STATE.logsByDate[dateBR].length), 0, target);
+    queueSyncOp("log", "upsert", target, true);
+    saveState();
+    renderHUD();
+    notifyStateMutated();
+  });
 }
 
 function openEditLogModal(dateBR, logKey) {
   const arr = STATE.logsByDate[dateBR] || [];
   const item = arr.find(x => String(x.client_id || x.id) === String(logKey));
   if (!item) return;
-  const f = findFood(item.foodId);
+  const f = findFood(item.foodId) || item.foodSnapshot;
   editingLogRef = { dateBR, logKey };
   document.getElementById("edit-log-food-name").innerText = f ? f.name : item.foodId;
   document.getElementById("inp-edit-log-grams").value = item.grams;
@@ -529,9 +759,20 @@ function matchesSearchTokens(food, rawQuery) {
   return tokens.every(tok => hay.includes(tok));
 }
 
+function clearFoodSearch() {
+  const inp = document.getElementById("food-search");
+  if (inp) {
+    inp.value = "";
+    inp.focus();
+  }
+  filterFoods();
+}
+
 function filterFoods() {
   const rawQ = (document.getElementById("food-search")?.value || "").trim();
   const q = rawQ.toLowerCase();
+  const clearBtn = document.getElementById("food-search-clear");
+  if (clearBtn) clearBtn.classList.toggle("show", rawQ.length > 0);
   const div = document.getElementById("search-results");
   if (!div) return;
   div.innerHTML = "";
@@ -541,14 +782,17 @@ function filterFoods() {
     return matchesSearchTokens(f, rawQ);
   });
 
+  // L2 (adaptado): sempre colocar itens mais usados no topo (sem pré-preencher gramas)
+  const freq = getFoodFrequencyMap();
+  const hasLogs = Object.keys(freq).length > 0;
   if (selectedLancarCat === "FREQ") {
-    const freq = getFoodFrequencyMap();
-    const hasLogs = Object.keys(freq).length > 0;
     if (hasLogs) {
       matches = [...matches].sort((a, b) => (freq[b.id] || 0) - (freq[a.id] || 0));
     } else {
       matches = matches.filter(f => !f.tbca);
     }
+  } else if (!rawQ && hasLogs) {
+    matches = [...matches].sort((a, b) => (freq[b.id] || 0) - (freq[a.id] || 0));
   }
 
   if (matches.length === 0) {
@@ -589,11 +833,12 @@ function filterFoods() {
   });
 }
 
-// Bottom Sheet: Lançar Alimento
+// Bottom Sheet: Lançar Alimento (com L1 Log by Macro)
 function openLaunchFoodModal(foodId) {
   const f = findFood(foodId);
   if (!f) return;
   selectedFoodId = f.id;
+  launchInputMode = "grams";
 
   document.getElementById("launch-food-name").innerText = f.name;
   const tags = [];
@@ -606,6 +851,13 @@ function openLaunchFoodModal(foodId) {
   if (mainMealSel && sheetMealSel) {
     sheetMealSel.value = mainMealSel.value;
   }
+
+  document.querySelectorAll("#launch-mode-group .seg-btn").forEach(btn => {
+    const m = btn.getAttribute("data-mode");
+    btn.classList.toggle("active", m === "grams");
+    btn.disabled = m !== "grams" && !(parseFloat(f[m]) > 0);
+  });
+  syncLaunchModeUI();
 
   const gramsInp = document.getElementById("food-grams");
   if (gramsInp) {
@@ -627,6 +879,64 @@ function syncMealFromSheet(mealVal) {
   if (mainSel) mainSel.value = mealVal;
 }
 
+function syncLaunchModeUI() {
+  const suffixMap = { grams: "g", p: "g P", c: "g C", g: "g G" };
+  const labelMap = {
+    grams: "Quantidade",
+    p: "Meta de Proteína (g)",
+    c: "Meta de Carbo (g)",
+    g: "Meta de Gordura (g)"
+  };
+  const sufEl = document.getElementById("launch-input-suffix");
+  const lblEl = document.getElementById("launch-qty-label");
+  const qGrams = document.getElementById("launch-quick-grams");
+  const qMacros = document.getElementById("launch-quick-macros");
+  if (sufEl) sufEl.innerText = suffixMap[launchInputMode] || "g";
+  if (lblEl) lblEl.innerText = labelMap[launchInputMode] || "Quantidade";
+  if (qGrams) qGrams.style.display = launchInputMode === "grams" ? "flex" : "none";
+  if (qMacros) qMacros.style.display = launchInputMode === "grams" ? "none" : "flex";
+}
+
+function getResolvedLaunchGrams(f) {
+  const raw = parseFloat(document.getElementById("food-grams")?.value);
+  if (!f || isNaN(raw) || raw <= 0) return 0;
+  if (launchInputMode === "grams") return Math.round(raw * 10) / 10;
+  const per100 = parseFloat(f[launchInputMode]) || 0;
+  if (per100 <= 0) return 0;
+  return Math.round(((raw / per100) * 100) * 10) / 10;
+}
+
+function setLaunchInputMode(mode) {
+  const f = findFood(selectedFoodId);
+  if (!f) return;
+  if (mode !== "grams" && !(parseFloat(f[mode]) > 0)) {
+    showToast("Este alimento tem 0g desse macro por 100g");
+    return;
+  }
+  const curGrams = getResolvedLaunchGrams(f);
+  launchInputMode = mode;
+  document.querySelectorAll("#launch-mode-group .seg-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-mode") === mode);
+  });
+  syncLaunchModeUI();
+
+  const inp = document.getElementById("food-grams");
+  if (inp) {
+    if (curGrams > 0) {
+      if (mode === "grams") {
+        inp.value = Math.round(curGrams * 10) / 10;
+      } else {
+        const macroVal = (curGrams * (parseFloat(f[mode]) || 0)) / 100;
+        inp.value = Math.max(1, Math.round(macroVal * 10) / 10);
+      }
+    }
+    inp.focus();
+    inp.select();
+  }
+  hapticTap(10);
+  updateLiveFoodPreview();
+}
+
 function setGrams(val) {
   const inp = document.getElementById("food-grams");
   if (inp) inp.value = val;
@@ -641,11 +951,20 @@ function adjustGrams(delta) {
   updateLiveFoodPreview();
 }
 
+function adjustLaunchMacro(delta) {
+  const inp = document.getElementById("food-grams");
+  if (!inp) return;
+  const cur = parseFloat(inp.value) || 0;
+  inp.value = Math.max(1, Math.round((cur + delta) * 10) / 10);
+  updateLiveFoodPreview();
+}
+
 function updateLiveFoodPreview() {
   const f = findFood(selectedFoodId);
-  const g = parseFloat(document.getElementById("food-grams")?.value) || 0;
+  const g = getResolvedLaunchGrams(f);
   const prevEl = document.getElementById("live-food-preview");
   const btnMedida = document.getElementById("btn-quick-medida");
+  const equivEl = document.getElementById("launch-equiv-hint");
 
   if (!f || !prevEl) return;
 
@@ -659,6 +978,22 @@ function updateLiveFoodPreview() {
     }
   }
 
+  if (equivEl) {
+    if (launchInputMode !== "grams") {
+      equivEl.classList.add("show");
+      const per100 = parseFloat(f[launchInputMode]) || 0;
+      const macroShort = { p: "P", c: "C", g: "G" }[launchInputMode] || "";
+      if (g > 0) {
+        equivEl.innerHTML = `<span>Equivale a <b>${g}g</b> do alimento</span><span style="opacity:0.8;">${per100}g ${macroShort}/100g</span>`;
+      } else {
+        equivEl.innerHTML = `<span style="color:var(--c-color);">Digite um valor maior que 0</span><span>${per100}g ${macroShort}/100g</span>`;
+      }
+    } else {
+      equivEl.classList.remove("show");
+      equivEl.innerHTML = "";
+    }
+  }
+
   const r = g / 100;
   const kcal = Math.round(f.kcal * r);
   const p = (f.p * r).toFixed(1);
@@ -666,7 +1001,7 @@ function updateLiveFoodPreview() {
   const fat = (f.g * r).toFixed(1);
 
   prevEl.innerHTML = `
-    <div class="live-preview-kcal">${kcal} <span style="font-size:12px; font-weight:600; color:var(--text-muted);">kcal</span></div>
+    <div class="live-preview-kcal">${kcal} <span style="font-size:12px; font-weight:600; color:var(--text-muted);">kcal${launchInputMode !== "grams" && g > 0 ? ` · ${g}g` : ""}</span></div>
     <div class="live-preview-macros">
       <span style="color:var(--p-color)">${p}P</span>
       <span style="color:var(--c-color)">${c}C</span>
@@ -677,10 +1012,12 @@ function updateLiveFoodPreview() {
 
 // Lançar 1 item direto (permanece na aba Lançar — Regra de Ouro)
 function directLaunchSelectedFood() {
-  const g = parseFloat(document.getElementById("food-grams")?.value);
-  if (!g || g <= 0) return showToast("Insira o peso em gramas");
   const f = findFood(selectedFoodId);
   if (!f) return;
+  const g = getResolvedLaunchGrams(f);
+  if (!g || g <= 0) {
+    return showToast(launchInputMode === "grams" ? "Insira o peso em gramas" : "Insira um valor de macro válido (> 0)");
+  }
 
   const meal = document.getElementById("sel-launch-meal")?.value || document.getElementById("sel-meal").value;
   const dateBR = window.ACTIVE_DATE_BR;
@@ -700,6 +1037,7 @@ function directLaunchSelectedFood() {
   };
   STATE.logsByDate[dateBR].push(entry);
   queueSyncOp("log", "upsert", entry, true);
+  hapticTap(16);
   saveState();
   renderHUD();
   notifyStateMutated();
@@ -709,19 +1047,355 @@ function directLaunchSelectedFood() {
 
 // Cesta de Seleção Múltipla (Staging Flutuante + Bottom Sheet)
 function stageSelectedFood() {
-  const g = parseFloat(document.getElementById("food-grams")?.value);
-  if (!g || g <= 0) return showToast("Insira o peso em gramas");
   const f = findFood(selectedFoodId);
   if (!f) return;
+  const g = getResolvedLaunchGrams(f);
+  if (!g || g <= 0) {
+    return showToast(launchInputMode === "grams" ? "Insira o peso em gramas" : "Insira um valor de macro válido (> 0)");
+  }
 
   stagedItems.push({
     uid: makeClientId("stg"),
     foodId: f.id,
     grams: Math.round(g * 10) / 10
   });
+  hapticTap(12);
   renderStaging();
   closeLaunchFoodModal();
   showToast(`${f.name} (${g}g) na cesta`);
+}
+
+// ============================================================================
+// L3: QUICK ADD (Kcal / Macros Avulsos)
+// ============================================================================
+function openQuickAddModal() {
+  const mainMeal = document.getElementById("sel-meal")?.value || "Almoço";
+  const qaMeal = document.getElementById("qa-meal");
+  if (qaMeal) qaMeal.value = mainMeal;
+  document.getElementById("qa-name").value = "";
+  const kcalEl = document.getElementById("qa-kcal");
+  kcalEl.value = "";
+  kcalEl.placeholder = "0";
+  document.getElementById("qa-p").value = "";
+  document.getElementById("qa-c").value = "";
+  document.getElementById("qa-g").value = "";
+  document.getElementById("quick-add-modal").classList.add("open");
+  setTimeout(() => kcalEl.focus(), 80);
+}
+
+function closeQuickAddModal(e) {
+  if (!e || e.target === document.getElementById("quick-add-modal")) {
+    document.getElementById("quick-add-modal").classList.remove("open");
+  }
+}
+
+function updateQuickAddKcalPlaceholder() {
+  const p = parseFloat(document.getElementById("qa-p")?.value) || 0;
+  const c = parseFloat(document.getElementById("qa-c")?.value) || 0;
+  const g = parseFloat(document.getElementById("qa-g")?.value) || 0;
+  const est = Math.round(p * 4 + c * 4 + g * 9);
+  const kcalEl = document.getElementById("qa-kcal");
+  if (kcalEl) kcalEl.placeholder = est > 0 ? String(est) : "0";
+}
+
+function confirmQuickAdd() {
+  const meal = document.getElementById("qa-meal")?.value || document.getElementById("sel-meal")?.value || "Almoço";
+  const name = (document.getElementById("qa-name")?.value || "").trim() || "Lançamento rápido";
+  const p = Math.max(0, parseFloat(document.getElementById("qa-p")?.value) || 0);
+  const c = Math.max(0, parseFloat(document.getElementById("qa-c")?.value) || 0);
+  const g = Math.max(0, parseFloat(document.getElementById("qa-g")?.value) || 0);
+  const rawKcal = document.getElementById("qa-kcal")?.value;
+  let kcal = parseFloat(rawKcal);
+  if (isNaN(kcal) || rawKcal === "") {
+    kcal = Math.round(p * 4 + c * 4 + g * 9);
+  }
+  if ((isNaN(kcal) || kcal <= 0) && p <= 0 && c <= 0 && g <= 0) {
+    return showToast("Informe calorias ou macros");
+  }
+
+  const dateBR = window.ACTIVE_DATE_BR;
+  if (!STATE.logsByDate[dateBR]) STATE.logsByDate[dateBR] = [];
+  if (!STATE.targetsByDate[dateBR]) STATE.targetsByDate[dateBR] = { ...STATE.activeTarget };
+
+  const quickId = Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 5);
+  const entry = {
+    id: Date.now() + Math.random(),
+    client_id: makeClientId("ntl"),
+    date: dateBR,
+    meal: meal,
+    foodId: "quick_" + quickId,
+    grams: 100,
+    origem: "quick_add",
+    foodSnapshot: {
+      name: name,
+      kcal: Math.round(Math.max(0, kcal) * 10) / 10,
+      p: Math.round(p * 10) / 10,
+      c: Math.round(c * 10) / 10,
+      g: Math.round(g * 10) / 10,
+      f: 0
+    },
+    note: "Quick Add",
+    createdAt: new Date().toISOString()
+  };
+
+  STATE.logsByDate[dateBR].push(entry);
+  queueSyncOp("log", "upsert", entry, true);
+  hapticTap(16);
+  saveState();
+  renderHUD();
+  notifyStateMutated();
+  closeQuickAddModal();
+  showToast(`${name} (${Math.round(entry.foodSnapshot.kcal)} kcal) em ${meal}`);
+}
+
+// ============================================================================
+// L6: SCANNER DE CÓDIGO DE BARRAS EAN-13 (CÂMERA + CACHE IDB + OPEN FOOD FACTS)
+// ============================================================================
+function setBarcodeStatus(msg) {
+  const el = document.getElementById("barcode-status");
+  if (el) el.innerText = msg;
+}
+
+function stopBarcodeCamera() {
+  barcodeScanActive = false;
+  if (barcodeScanTimer) {
+    clearTimeout(barcodeScanTimer);
+    barcodeScanTimer = null;
+  }
+  if (barcodeStream) {
+    try {
+      barcodeStream.getTracks().forEach(track => track.stop());
+    } catch (e) {}
+    barcodeStream = null;
+  }
+  const vid = document.getElementById("barcode-video");
+  if (vid) {
+    try { vid.pause(); } catch (e) {}
+    vid.srcObject = null;
+  }
+}
+
+function openBarcodeModal() {
+  const modal = document.getElementById("barcode-modal");
+  const inp = document.getElementById("inp-manual-ean");
+  const nf = document.getElementById("barcode-notfound-actions");
+  if (inp) inp.value = "";
+  if (nf) nf.style.display = "none";
+  if (modal) modal.classList.add("open");
+  startBarcodeCamera();
+}
+
+function closeBarcodeModal(e) {
+  if (!e || e.target === document.getElementById("barcode-modal")) {
+    stopBarcodeCamera();
+    const modal = document.getElementById("barcode-modal");
+    if (modal) modal.classList.remove("open");
+  }
+}
+
+async function startBarcodeCamera() {
+  stopBarcodeCamera();
+  const viewport = document.getElementById("barcode-viewport");
+  const vid = document.getElementById("barcode-video");
+
+  const hasDetector = typeof window.BarcodeDetector !== "undefined";
+  const hasMedia = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+  if (!hasDetector) {
+    if (viewport) viewport.style.display = "none";
+    setBarcodeStatus("Leitor nativo (BarcodeDetector) não suportado neste navegador. Digite o código EAN-13 abaixo.");
+    const inp = document.getElementById("inp-manual-ean");
+    if (inp) setTimeout(() => inp.focus(), 80);
+    return;
+  }
+
+  if (!hasMedia) {
+    if (viewport) viewport.style.display = "none";
+    setBarcodeStatus("Câmera indisponível neste contexto (use HTTPS ou digite o código EAN-13 abaixo).");
+    return;
+  }
+
+  if (viewport) viewport.style.display = "block";
+  setBarcodeStatus("Abrindo câmera traseira...");
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
+    // Verifica se o modal ainda está aberto e a aba visível
+    const modal = document.getElementById("barcode-modal");
+    if (!modal || !modal.classList.contains("open") || document.hidden) {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+
+    barcodeStream = stream;
+    vid.srcObject = stream;
+    await vid.play();
+
+    if (!modal.classList.contains("open") || document.hidden || barcodeStream !== stream) {
+      stopBarcodeCamera();
+      return;
+    }
+
+    let detector;
+    try {
+      detector = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a"] });
+    } catch (e) {
+      detector = new BarcodeDetector();
+    }
+
+    barcodeScanActive = true;
+    setBarcodeStatus("Aponte a câmera para o código de barras EAN-13 / EAN-8 / UPC-A...");
+
+    const scanStep = async () => {
+      if (!barcodeScanActive || !vid || vid.readyState < 2) {
+        if (barcodeScanActive) barcodeScanTimer = setTimeout(scanStep, 220);
+        return;
+      }
+      try {
+        const codes = await detector.detect(vid);
+        if (codes && codes.length > 0 && codes[0].rawValue) {
+          const detected = String(codes[0].rawValue).replace(/\D/g, "");
+          if (detected.length >= 8) {
+            hapticTap([20, 40, 20]);
+            stopBarcodeCamera();
+            const inp = document.getElementById("inp-manual-ean");
+            if (inp) inp.value = detected;
+            lookupBarcodeEAN(detected);
+            return;
+          }
+        }
+      } catch (e) {}
+      if (barcodeScanActive) {
+        barcodeScanTimer = setTimeout(scanStep, 200);
+      }
+    };
+
+    barcodeScanTimer = setTimeout(scanStep, 250);
+  } catch (err) {
+    if (viewport) viewport.style.display = "none";
+    setBarcodeStatus("Não foi possível acessar a câmera. Digite o código EAN manualmente abaixo.");
+    const inp = document.getElementById("inp-manual-ean");
+    if (inp) setTimeout(() => inp.focus(), 80);
+  }
+}
+
+function showBarcodeManualFallback(ean, msg) {
+  setBarcodeStatus(msg);
+  const nf = document.getElementById("barcode-notfound-actions");
+  const btn = document.getElementById("btn-barcode-manual-add");
+  if (nf && btn) {
+    nf.style.display = "block";
+    btn.onclick = () => {
+      closeBarcodeModal();
+      openAddFoodModal("", {
+        name: "",
+        barcode: ean,
+        src: "EAN Manual"
+      });
+    };
+  }
+}
+
+async function lookupBarcodeEAN(codeArg) {
+  const raw = codeArg !== undefined ? String(codeArg) : (document.getElementById("inp-manual-ean")?.value || "");
+  const ean = raw.replace(/\D/g, "").trim();
+  if (ean.length < 8 || ean.length > 14) {
+    setBarcodeStatus("Informe um código EAN válido (8 a 14 dígitos).");
+    return;
+  }
+
+  const nf = document.getElementById("barcode-notfound-actions");
+  if (nf) nf.style.display = "none";
+
+  // (a1) Cache local em STATE.customFoods / ALL_FOODS
+  const localMatch = (STATE.customFoods || []).find(f => String(f.barcode || "") === ean)
+    || ALL_FOODS.find(f => String(f.barcode || "") === ean);
+  if (localMatch) {
+    closeBarcodeModal();
+    openLaunchFoodModal(localMatch.id);
+    showToast(`Encontrado na sua base: ${localMatch.name}`);
+    return;
+  }
+
+  // (a2) Cache local IndexedDB (barcodeCache)
+  if (typeof idbGetBarcode === "function") {
+    const cached = await idbGetBarcode(ean);
+    if (cached && cached.name) {
+      closeBarcodeModal();
+      openAddFoodModal("", { ...cached, barcode: ean });
+      showToast(`EAN ${ean} carregado do cache local`);
+      return;
+    }
+  }
+
+  // (b) Consulta Open Food Facts v2 se online
+  if (navigator.onLine === false) {
+    showBarcodeManualFallback(ean, `Sem internet para consultar EAN ${ean}. Você pode cadastrar manualmente.`);
+    return;
+  }
+
+  setBarcodeStatus(`Consultando EAN ${ean} no Open Food Facts...`);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(ean)}.json`, {
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) {
+      showBarcodeManualFallback(ean, `EAN ${ean} não encontrado no Open Food Facts (HTTP ${res.status}).`);
+      return;
+    }
+    const data = await res.json();
+    if (!data || data.status !== 1 || !data.product) {
+      showBarcodeManualFallback(ean, `Produto EAN ${ean} não encontrado na base pública.`);
+      return;
+    }
+
+    const prod = data.product;
+    const nutr = prod.nutriments || {};
+    const baseName = (prod.product_name_pt || prod.product_name || prod.generic_name || `Produto ${ean}`).trim();
+    const brand = (prod.brands || "").split(",")[0].trim();
+    const fullName = brand && !baseName.toLowerCase().includes(brand.toLowerCase())
+      ? `${baseName} (${brand})`
+      : baseName;
+
+    const rawKcal = nutr["energy-kcal_100g"] ?? nutr["energy-kcal"];
+    const rawKj = nutr["energy-kj_100g"] ?? nutr["energy_100g"];
+    const kcal = rawKcal !== undefined && rawKcal !== null && rawKcal !== ""
+      ? parseFloat(rawKcal)
+      : (rawKj ? parseFloat(rawKj) / 4.184 : 0);
+    const p = parseFloat(nutr.proteins_100g ?? nutr.proteins ?? 0) || 0;
+    const c = parseFloat(nutr.carbohydrates_100g ?? nutr.carbohydrates ?? 0) || 0;
+    const g = parseFloat(nutr.fat_100g ?? nutr.fat ?? 0) || 0;
+    const f = parseFloat(nutr.fiber_100g ?? nutr.fiber ?? 0) || 0;
+
+    const productObj = {
+      barcode: ean,
+      name: fullName,
+      kcal: Math.round((isNaN(kcal) ? 0 : kcal) * 10) / 10,
+      p: Math.round(p * 10) / 10,
+      c: Math.round(c * 10) / 10,
+      g: Math.round(g * 10) / 10,
+      f: Math.round(f * 10) / 10,
+      src: "Open Food Facts"
+    };
+
+    if (typeof idbSetBarcode === "function") {
+      idbSetBarcode(ean, productObj);
+    }
+
+    closeBarcodeModal();
+    openAddFoodModal("", productObj);
+    showToast(`EAN ${ean} encontrado — confira antes de salvar`);
+  } catch (err) {
+    clearTimeout(timeoutId);
+    showBarcodeManualFallback(ean, `Falha/tempo esgotado ao consultar EAN ${ean}. Cadastre manualmente.`);
+  }
 }
 
 function removeStagedItem(uid) {
@@ -773,7 +1447,7 @@ function renderStaging() {
       html += `
         <div class="food-item">
           <div>
-            <div class="food-item-name">${f.name}</div>
+            <div class="food-item-name">${escapeHtml(f.name)}</div>
             <div class="food-item-sub mono">${st.grams}g</div>
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
@@ -859,7 +1533,7 @@ function renderCombos() {
     mainBtn.type = "button";
     mainBtn.className = "combo-card-main";
     mainBtn.innerHTML = `
-      <div class="combo-card-title">${cleanDisplayText(combo.name)}</div>
+      <div class="combo-card-title">${escapeHtml(cleanDisplayText(combo.name))}</div>
       <div class="combo-card-sub mono">
         ${combo.meal} · <b>${Math.round(st.kcal)} kcal</b> · <span style="color:var(--p-color)">${st.p.toFixed(1)}g P</span> · ${st.yieldGrams}g
       </div>
@@ -1115,7 +1789,7 @@ function updateComboPortionPreview() {
   const scaledParts = combo.items.map(it => {
     const f = findFood(it.id);
     const sg = Math.round(it.g * factor * 10) / 10;
-    return f ? `${f.name} (${sg}g)` : `${sg}g`;
+    return f ? `${escapeHtml(f.name)} (${sg}g)` : `${sg}g`;
   });
 
   const box = document.getElementById("portion-live-preview");
@@ -1452,19 +2126,82 @@ function renderWeightHistoryList(windowData, isLight) {
 }
 
 // ============================================================================
-// ABA 4: BASE DE ALIMENTOS (BOTTOM SHEET NOVO ALIMENTO)
+// ABA 4: BASE DE ALIMENTOS (BOTTOM SHEET NOVO / EDITAR ALIMENTO CUSTOM — B1)
 // ============================================================================
-function openAddFoodModal(prefillName = "") {
+function openAddFoodModal(prefillName = "", prefillObj = null) {
+  editingCustomFoodId = null;
+  pendingFoodBarcode = (prefillObj && prefillObj.barcode) ? String(prefillObj.barcode) : "";
+  pendingFoodSrc = (prefillObj && prefillObj.src) ? String(prefillObj.src) : "Seu Item";
+
   clearPastedFoodBox();
-  if (prefillName) {
+
+  const titleEl = document.getElementById("add-food-modal-title");
+  if (titleEl) {
+    titleEl.innerText = pendingFoodBarcode
+      ? `Novo alimento · EAN ${pendingFoodBarcode}`
+      : "Novo alimento (por 100g)";
+  }
+  const pasteWrap = document.getElementById("gemini-paste-wrap");
+  if (pasteWrap) pasteWrap.style.display = "block";
+  const btnSave = document.getElementById("btn-save-custom-food");
+  const btnSaveLaunch = document.getElementById("btn-save-launch-custom-food");
+  if (btnSave) btnSave.innerText = "Salvar";
+  if (btnSaveLaunch) btnSaveLaunch.innerText = "Salvar e lançar";
+
+  if (prefillObj && typeof prefillObj === "object") {
+    if (prefillObj.name) document.getElementById("new-food-name").value = prefillObj.name;
+    if (prefillObj.cat) document.getElementById("new-food-cat").value = prefillObj.cat;
+    if (prefillObj.kcal !== undefined) document.getElementById("new-food-kcal").value = prefillObj.kcal;
+    if (prefillObj.p !== undefined) document.getElementById("new-food-p").value = prefillObj.p;
+    if (prefillObj.c !== undefined) document.getElementById("new-food-c").value = prefillObj.c;
+    if (prefillObj.g !== undefined) document.getElementById("new-food-g").value = prefillObj.g;
+    if (prefillObj.f !== undefined) document.getElementById("new-food-f").value = prefillObj.f;
+    updateParsedFoodQ1Preview();
+  } else if (prefillName) {
     document.getElementById("new-food-name").value = prefillName;
   }
+
+  document.getElementById("add-food-modal").classList.add("open");
+}
+
+function openEditCustomFoodModal(foodId, ev) {
+  if (ev) ev.stopPropagation();
+  const target = (STATE.customFoods || []).find(x => x.id === foodId);
+  if (!target) return;
+
+  editingCustomFoodId = target.id;
+  pendingFoodBarcode = target.barcode || "";
+  pendingFoodSrc = target.src || "Seu Item";
+
+  clearPastedFoodBox();
+
+  const titleEl = document.getElementById("add-food-modal-title");
+  if (titleEl) titleEl.innerText = "Editar alimento (por 100g)";
+  const pasteWrap = document.getElementById("gemini-paste-wrap");
+  if (pasteWrap) pasteWrap.style.display = "none";
+  const btnSave = document.getElementById("btn-save-custom-food");
+  const btnSaveLaunch = document.getElementById("btn-save-launch-custom-food");
+  if (btnSave) btnSave.innerText = "Atualizar";
+  if (btnSaveLaunch) btnSaveLaunch.innerText = "Atualizar e lançar";
+
+  document.getElementById("new-food-name").value = target.name || "";
+  document.getElementById("new-food-cat").value = target.cat || "7. Refeição Social / Estimada";
+  document.getElementById("new-food-kcal").value = target.kcal ?? "";
+  document.getElementById("new-food-p").value = target.p ?? 0;
+  document.getElementById("new-food-c").value = target.c ?? 0;
+  document.getElementById("new-food-g").value = target.g ?? 0;
+  document.getElementById("new-food-f").value = target.f ?? 0;
+  updateParsedFoodQ1Preview();
+
   document.getElementById("add-food-modal").classList.add("open");
 }
 
 function closeAddFoodModal(e) {
   if (!e || e.target === document.getElementById("add-food-modal")) {
     document.getElementById("add-food-modal").classList.remove("open");
+    editingCustomFoodId = null;
+    pendingFoodBarcode = "";
+    pendingFoodSrc = "Seu Item";
   }
 }
 
@@ -1610,44 +2347,79 @@ function confirmAddCustomFood(andGoLaunch = false) {
   if (isNaN(kcal) || kcal < 0) return showToast("Insira as calorias por 100g");
 
   const eff = kcal > 0 ? Math.round((p / kcal) * 1000) / 10 : 0;
-  const newFood = {
-    id: "cust_" + Date.now(),
-    client_id: makeClientId("ntf"),
-    name: name,
-    cat: cat,
-    medida: "Porção 100g",
-    pesoBase: 100,
-    kcal: Math.round(kcal * 10) / 10,
-    p: Math.round(p * 10) / 10,
-    c: Math.round(c * 10) / 10,
-    g: Math.round(g * 10) / 10,
-    f: Math.round(f * 10) / 10,
-    eff: eff,
-    q1: eff >= 19.0,
-    src: "Seu Item",
-    tbca: false,
-    custom: true
-  };
+  let savedFood = null;
+  let isEdit = false;
 
-  STATE.customFoods.unshift(newFood);
-  queueSyncOp("food", "upsert", newFood, true);
+  if (editingCustomFoodId) {
+    const idx = STATE.customFoods.findIndex(x => x.id === editingCustomFoodId);
+    if (idx >= 0) {
+      isEdit = true;
+      const prev = STATE.customFoods[idx];
+      savedFood = {
+        ...prev,
+        id: prev.id,
+        client_id: prev.client_id || makeClientId("ntf"),
+        name: name,
+        cat: cat,
+        kcal: Math.round(kcal * 10) / 10,
+        p: Math.round(p * 10) / 10,
+        c: Math.round(c * 10) / 10,
+        g: Math.round(g * 10) / 10,
+        f: Math.round(f * 10) / 10,
+        eff: eff,
+        q1: eff >= 19.0,
+        custom: true
+      };
+      STATE.customFoods[idx] = savedFood;
+      queueSyncOp("food", "upsert", savedFood, false);
+    }
+  }
+
+  if (!savedFood) {
+    savedFood = {
+      id: "cust_" + Date.now(),
+      client_id: makeClientId("ntf"),
+      name: name,
+      cat: cat,
+      medida: "Porção 100g",
+      pesoBase: 100,
+      kcal: Math.round(kcal * 10) / 10,
+      p: Math.round(p * 10) / 10,
+      c: Math.round(c * 10) / 10,
+      g: Math.round(g * 10) / 10,
+      f: Math.round(f * 10) / 10,
+      eff: eff,
+      q1: eff >= 19.0,
+      src: pendingFoodSrc || "Seu Item",
+      barcode: pendingFoodBarcode || undefined,
+      tbca: false,
+      custom: true
+    };
+    STATE.customFoods.unshift(savedFood);
+    queueSyncOp("food", "upsert", savedFood, true);
+  }
+
   saveState();
   rebuildAllFoods();
-  selectedFoodId = newFood.id;
-  selectedLancarCat = "ALL";
-  renderLancarChips();
+  selectedFoodId = savedFood.id;
+  if (!isEdit) {
+    selectedLancarCat = "ALL";
+    renderLancarChips();
+  }
 
   closeAddFoodModal();
   filterFoods();
   renderDBList();
+  renderHUD();
+  renderCombos();
   notifyStateMutated();
 
   if (andGoLaunch) {
     switchLancarView("foods");
     switchTab("lancar");
-    openLaunchFoodModal(newFood.id);
+    openLaunchFoodModal(savedFood.id);
   } else {
-    showToast(`"${name}" salvo na base`);
+    showToast(isEdit ? `"${name}" atualizado` : `"${name}" salvo na base`);
   }
 }
 
@@ -1680,6 +2452,8 @@ function deleteCustomFood(id, ev) {
   if (selectedFoodId === id) selectedFoodId = ALL_FOODS[0]?.id || "f1";
   filterFoods();
   renderDBList();
+  renderHUD();
+  renderCombos();
   notifyStateMutated();
   showToast("Alimento removido");
 }
@@ -1743,7 +2517,11 @@ function renderDBList() {
           ${Math.round(f.kcal)} kcal · P ${f.p}g · C ${f.c}g · G ${f.g}g (${f.eff} P/100)
         </div>
       </div>
-      ${f.custom ? `<button type="button" class="btn-del" onclick="deleteCustomFood('${f.id}', event)" aria-label="Remover">×</button>` : ""}
+      ${f.custom ? `
+        <div class="food-row-actions">
+          <button type="button" class="btn-edit-icon" onclick="openEditCustomFoodModal('${f.id}', event)" aria-label="Editar">✎</button>
+          <button type="button" class="btn-del" onclick="deleteCustomFood('${f.id}', event)" aria-label="Remover">×</button>
+        </div>` : ""}
     `;
     row.onclick = () => openLaunchFoodModal(f.id);
     div.appendChild(row);

@@ -18,6 +18,8 @@
   --p-color: #10B981;
   --c-color: #F59E0B;
   --g-color: #8B5CF6;
+  --water-color: #38BDF8;
+  --trend-color: #A78BFA;
   --danger: #EF4444;
   --radius-card: 18px;
   --radius-ctl: 12px;
@@ -38,6 +40,8 @@ body.light {
   --p-color: #059669;
   --c-color: #D97706;
   --g-color: #7C3AED;
+  --water-color: #0284C7;
+  --trend-color: #7C3AED;
   --danger: #DC2626;
 }
 
@@ -57,8 +61,163 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.mono {
+.mono,
+input[type="number"],
+.hud-main,
+.hud-sub,
+.macro-val,
+.food-row-kcal,
+.meal-summary {
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   Batch 1: Toggle HUD, Check-in Diário (10s), Consistência, Undo Toast & Desktop
+   ============================================================================ */
+.hud-main.clickable {
+  cursor: pointer;
+  user-select: none;
+}
+.hud-mode-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-left: 6px;
+  font-weight: 500;
+}
+
+.consistency-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--p-color);
+  background: rgba(16, 185, 129, 0.12);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.checkin-box {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+.checkin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 15px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+.checkin-body {
+  display: none;
+  padding: 0 15px 14px;
+  border-top: 1px solid var(--border);
+}
+.checkin-box.open .checkin-body {
+  display: block;
+}
+.checkin-row {
+  margin-top: 10px;
+}
+.checkin-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.checkin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chk-chip {
+  border: 1px solid var(--border-strong);
+  background: var(--card-sub);
+  color: var(--text-muted);
+  border-radius: 9px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chk-chip.active {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--p-color);
+  border-color: rgba(16, 185, 129, 0.5);
+}
+.chk-chip.active-water {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--water-color);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+.checkin-inline-input {
+  width: 72px;
+  background: var(--card-sub);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.meal-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 0 4px;
+}
+.btn-mini-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--card-sub);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-mini-pill:hover {
+  border-color: var(--p-color);
+  color: var(--p-color);
+}
+
+.search-clear-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+  display: none;
+}
+.search-clear-btn.show {
+  display: inline-flex;
+  align-items: center;
+}
+
+.toast-undo-btn {
+  background: var(--p-color);
+  color: #052E16;
+  border: none;
+  border-radius: 7px;
+  padding: 3px 9px;
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
 }
 
 /* ============================================================================
@@ -830,6 +989,40 @@ textarea {
   white-space: nowrap;
 }
 
+.search-bar-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.search-bar-row .search-wrap {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.btn-ean-scan {
+  flex-shrink: 0;
+  padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--border-strong);
+  background: var(--card-sub);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.btn-ean-scan:active {
+  background: var(--card-hover);
+}
+
 .search-wrap {
   position: relative;
   margin-bottom: 10px;
@@ -846,7 +1039,15 @@ textarea {
 
 .search-wrap input {
   padding-left: 38px;
+  padding-right: 34px;
   margin-bottom: 0;
+}
+
+.search-wrap .search-clear-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 /* Chips Horizontais Limpos */
@@ -1253,6 +1454,10 @@ textarea {
   opacity: 1;
 }
 
+.toast.show .toast-undo-btn {
+  pointer-events: auto;
+}
+
 .bottom-bar {
   position: fixed;
   bottom: 0;
@@ -1390,4 +1595,228 @@ textarea {
 
 .row-2 > * {
   flex: 1;
+}
+
+/* ============================================================================
+   Batch 2: Log by Macro, Quick Add, EAN Scanner, Edit Custom, Trend/TDEE/Corr
+   ============================================================================ */
+.launch-mode-group {
+  margin-bottom: 10px;
+}
+
+.launch-mode-group .seg-btn {
+  padding: 7px 6px;
+  font-size: 11.5px;
+}
+
+.launch-mode-group .seg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.launch-equiv-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--p-color);
+  margin: -4px 0 10px;
+  padding: 6px 10px;
+  background: rgba(16, 185, 129, 0.10);
+  border-radius: 10px;
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.launch-equiv-hint.show {
+  display: flex;
+}
+
+.btn-quick-add {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--card-sub);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.btn-quick-add:active {
+  background: var(--card-hover);
+}
+
+.quick-tag {
+  font-size: 10px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--water-color);
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.btn-edit-icon {
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.btn-edit-icon:active {
+  background: var(--card-hover);
+  color: var(--text);
+}
+
+.food-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.barcode-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: #000000;
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  border: 1px solid var(--border-strong);
+}
+
+.barcode-viewport video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.barcode-guide {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: 50%;
+  height: 2px;
+  background: rgba(16, 185, 129, 0.85);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
+  pointer-events: none;
+}
+
+.barcode-status {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+.barcode-manual-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.barcode-manual-row input {
+  margin-bottom: 0;
+  flex: 1;
+}
+
+.legend-line {
+  width: 14px;
+  height: 2.5px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.tdee-prog-bar {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--card-hover);
+  overflow: hidden;
+}
+
+.tdee-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--trend-color);
+  transition: width 0.25s ease;
+}
+
+.corr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.corr-row {
+  background: var(--card-sub);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.corr-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.corr-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.corr-delta {
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Desktop 2-col responsive layout (V5) — mantido no fim para prevalecer na cascata */
+@media (min-width: 900px) {
+  .top-nav,
+  .container,
+  .bottom-bar {
+    max-width: 980px;
+  }
+  #tab-home.active {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  #tab-home.active > .home-left-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: sticky;
+    top: 86px;
+  }
+  #tab-home.active > .meals-stack {
+    margin-top: 0;
+  }
+  #tab-lancar.active #search-results {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
 }

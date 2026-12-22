@@ -2,7 +2,7 @@
 // NutriTrack Pro — Service Worker Offline-First (app/sw.js)
 // ============================================================================
 
-const CACHE_NAME = "nutritrack-v6-4";
+const CACHE_NAME = "nutritrack-v6-7";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -42,7 +42,8 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // 1. Rotas /api/*: sempre Network-Only (nunca cachear)
+  // 1. Rotas /api/* locais: sempre Network-Only (nunca cachear); ignora cross-origin
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(req, { cache: "no-store" }));
     return;

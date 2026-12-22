@@ -4,7 +4,9 @@
 
 const NT_STORAGE_KEY = "nutritrack_mateus_v5_state";
 const NT_IDB_NAME = "nutritrack_pro_db";
+const NT_IDB_VERSION = 2;
 const NT_IDB_STORE = "kv";
+const NT_IDB_BARCODE_STORE = "barcodeCache";
 const NT_IDB_KEY = "state_latest";
 let _ntIdbPromise = null;
 
@@ -13,11 +15,14 @@ function _openNTIdb() {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   _ntIdbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(NT_IDB_NAME, 1);
+      const req = indexedDB.open(NT_IDB_NAME, NT_IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(NT_IDB_STORE)) {
           db.createObjectStore(NT_IDB_STORE);
+        }
+        if (!db.objectStoreNames.contains(NT_IDB_BARCODE_STORE)) {
+          db.createObjectStore(NT_IDB_BARCODE_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -27,6 +32,40 @@ function _openNTIdb() {
     }
   });
   return _ntIdbPromise;
+}
+
+function idbGetBarcode(ean) {
+  if (!ean) return Promise.resolve(null);
+  return _openNTIdb().then((db) => {
+    if (!db || !db.objectStoreNames.contains(NT_IDB_BARCODE_STORE)) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NT_IDB_BARCODE_STORE, "readonly");
+        const req = tx.objectStore(NT_IDB_BARCODE_STORE).get(String(ean));
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function idbSetBarcode(ean, data) {
+  if (!ean || !data) return Promise.resolve(false);
+  return _openNTIdb().then((db) => {
+    if (!db || !db.objectStoreNames.contains(NT_IDB_BARCODE_STORE)) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NT_IDB_BARCODE_STORE, "readwrite");
+        tx.objectStore(NT_IDB_BARCODE_STORE).put(data, String(ean));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  });
 }
 
 function idbMirrorState(val) {
@@ -334,6 +373,7 @@ function buildInitialState() {
     activeTarget: activeTarget,
     targetsByDate: {},
     logsByDate: logsByDate,
+    wellnessByDate: {},
     customFoods: customFoods,
     combos: combos,
     weights: seedWeights,
@@ -358,6 +398,7 @@ function loadState() {
   if (existing && existing.version) {
     STATE = existing;
     if (!STATE.logsByDate || typeof STATE.logsByDate !== "object") STATE.logsByDate = {};
+    if (!STATE.wellnessByDate || typeof STATE.wellnessByDate !== "object") STATE.wellnessByDate = {};
     if (!STATE.targetsByDate || typeof STATE.targetsByDate !== "object") STATE.targetsByDate = {};
     if (!Array.isArray(STATE.customFoods)) STATE.customFoods = [];
     if (!Array.isArray(STATE.combos) || STATE.combos.length === 0) {
@@ -410,6 +451,48 @@ function buildFoodSnapshot(food) {
     c: Number(food.c) || 0,
     g: Number(food.g) || 0,
     f: Number(food.f) || 0
+  };
+}
+
+function getWellnessForDate(dateBR, create = false) {
+  if (!STATE.wellnessByDate || typeof STATE.wellnessByDate !== "object") STATE.wellnessByDate = {};
+  if (STATE.wellnessByDate[dateBR]) return STATE.wellnessByDate[dateBR];
+  const emptyObj = {
+    workoutType: "",      // "" | "musculacao" | "corrida" | "ambos" | "descanso"
+    intensity: "",        // "" | "leve" | "moderado" | "intenso"
+    durationMin: null,    // ex: 45, 60
+    runKm: null,          // ex: 5.0
+    waterMl: 0,
+    sleepH: null,         // ex: 7, 7.5
+    energy: null,         // 1..5
+    hunger: null          // 1..5
+  };
+  if (create) {
+    STATE.wellnessByDate[dateBR] = emptyObj;
+    return STATE.wellnessByDate[dateBR];
+  }
+  return emptyObj;
+}
+
+function getConsistencyStats(days = 14) {
+  const baseBR = window.ACTIVE_DATE_BR || todayBR();
+  let loggedDays = 0;
+  let proteinOkDays = 0;
+  for (let i = 0; i < days; i++) {
+    const d = addDaysBR(baseBR, -i);
+    const tot = computeDayTotals(d);
+    const tgt = getTargetForDate(d);
+    if (tot.count > 0) {
+      loggedDays++;
+      if (tgt.p > 0 && tot.p >= tgt.p * 0.9) proteinOkDays++;
+    }
+  }
+  return {
+    days,
+    loggedDays,
+    loggedPct: Math.round((loggedDays / days) * 100),
+    proteinOkDays,
+    proteinPct: Math.round((proteinOkDays / days) * 100)
   };
 }
 

@@ -60,15 +60,16 @@
     <!-- =================================================================== -->
     <section id="tab-home" class="tab-panel active">
 
+      <div class="home-left-col">
       <!-- Card Hero Nutricional -->
       <div class="card">
         <div class="hud-top">
-          <span class="section-title" id="hud-status-title">Restante</span>
+          <span class="section-title" id="hud-status-title" onclick="toggleHudMode()" style="cursor:pointer;">Restante <span class="hud-mode-hint">· tocar p/ alternar</span></span>
           <button type="button" class="hud-profile-link" id="hud-profile-name" onclick="openTargetModal()">Cutting · Treino</button>
         </div>
 
         <div class="hud-main-row">
-          <div class="hud-main mono" id="hud-remain">1600 <span class="unit">kcal</span></div>
+          <div class="hud-main mono clickable" id="hud-remain" onclick="toggleHudMode()" title="Alternar Restante / Consumido">1600 <span class="unit">kcal</span></div>
           <div class="hud-sub mono" id="hud-eaten-sub">0 / 1600</div>
         </div>
 
@@ -115,17 +116,28 @@
         </div>
       </div>
 
-      <!-- 5 Refeições do Dia (Logo abaixo do HUD) -->
-      <div class="meals-stack" id="meals-list"></div>
+      <!-- Pílula Colapsável: Check-in Diário Leve (10s) -->
+      <div class="checkin-box" id="checkin-box">
+        <div class="checkin-header" onclick="this.parentElement.classList.toggle('open')">
+          <span style="color:var(--water-color);">Check-in Diário</span>
+          <span class="mono" style="font-size:11px; color:var(--text-muted);" id="checkin-summary">Treino · Água · Sono</span>
+        </div>
+        <div class="checkin-body" id="checkin-body"></div>
+      </div>
 
       <!-- Gráfico de Consumo Diário (14 dias — abaixo das refeições) -->
       <div class="card">
         <div class="section-head">
           <span class="section-title">Consumo 14 dias</span>
-          <span class="mono" style="font-size:12px; font-weight:700; color:var(--text-muted);" id="txt-today-kcal">0 kcal</span>
+          <span class="consistency-pill mono" id="consistency-pill">0/14d · 0%</span>
         </div>
+        <div class="mono" style="font-size:11px; color:var(--text-muted); margin:-6px 0 8px;" id="txt-today-kcal">0 kcal</div>
         <canvas id="dailyKcalChart" height="115"></canvas>
       </div>
+      </div>
+
+      <!-- 5 Refeições do Dia -->
+      <div class="meals-stack" id="meals-list"></div>
     </section>
 
     <!-- =================================================================== -->
@@ -148,14 +160,19 @@
             <option value="Jantar / Ceia">Jantar / Ceia</option>
           </select>
         </div>
+        <button type="button" class="btn-quick-add" onclick="openQuickAddModal()" title="Lançar kcal/macros avulsos">+ Rápido (kcal)</button>
         <span class="date-context-pill mono" id="lancar-date-pill" style="display:none;"></span>
       </div>
 
       <!-- Sub-aba Alimentos -->
       <div id="lancar-view-foods">
-        <div class="search-wrap">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="food-search" placeholder="Buscar nos alimentos..." oninput="filterFoods()">
+        <div class="search-bar-row">
+          <div class="search-wrap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="food-search" placeholder="Buscar nos alimentos..." oninput="filterFoods()">
+            <button type="button" class="search-clear-btn" id="food-search-clear" onclick="clearFoodSearch()" aria-label="Limpar busca">×</button>
+          </div>
+          <button type="button" class="btn-ean-scan" onclick="openBarcodeModal()" aria-label="Escanear código de barras EAN">📷 EAN</button>
         </div>
 
         <div class="chips-row" id="lancar-chips-row"></div>
@@ -210,6 +227,7 @@
         </div>
 
         <div class="legend-row">
+          <div class="legend-item"><span class="legend-line" style="background:var(--trend-color)"></span>Tendência (EMA)</div>
           <div class="legend-item"><span class="dot" style="background:var(--p-color)"></span>Manhã</div>
           <div class="legend-item"><span class="dot" style="background:var(--c-color)"></span>Tarde</div>
           <div class="legend-item"><span class="dot" style="background:var(--g-color)"></span>Noite</div>
@@ -218,16 +236,27 @@
         <canvas id="fullWeightChart" height="215"></canvas>
       </div>
 
-      <!-- Card 3: Composição Corporal -->
+      <!-- Card 3: Composição Corporal & Metabolismo Adaptativo -->
       <div class="card">
         <div class="section-head">
-          <span class="section-title">Composição corporal</span>
+          <span class="section-title">Tendência, TDEE &amp; Composição</span>
         </div>
         <div class="body-grid mono">
           <div class="body-stat">
-            <div class="body-stat-lbl">Tendência</div>
-            <div class="body-stat-val" id="body-stat-trend">70.64 kg</div>
-            <div class="body-stat-sub" id="body-stat-trend-sub">SMA 5d · EMA 70.65 kg</div>
+            <div class="body-stat-lbl">Tendência (EMA)</div>
+            <div class="body-stat-val" id="body-stat-trend" style="color:var(--trend-color);">70.64 kg</div>
+            <div class="body-stat-sub" id="body-stat-trend-sub">EMA α=0.12 · SMA 5d --</div>
+          </div>
+          <div class="body-stat">
+            <div class="body-stat-lbl">Taxa semanal</div>
+            <div class="body-stat-val" id="body-stat-rate">-- kg/sem</div>
+            <div class="body-stat-sub" id="body-stat-rate-sub">%/sem · janela 14d</div>
+          </div>
+          <div class="body-stat">
+            <div class="body-stat-lbl">TDEE Adaptativo</div>
+            <div class="body-stat-val" id="body-stat-tdee">0/14 dias</div>
+            <div class="body-stat-sub" id="body-stat-tdee-sub">Coletando janela 14–28d</div>
+            <div class="tdee-prog-bar" id="tdee-prog-bar" style="display:none;"><div class="tdee-prog-fill" id="tdee-prog-fill" style="width:0%;"></div></div>
           </div>
           <div class="body-stat">
             <div class="body-stat-lbl">Composição est.</div>
@@ -245,6 +274,15 @@
             <div class="body-stat-sub" id="body-stat-rem-sub">Para 15% BF (66.90 kg)</div>
           </div>
         </div>
+      </div>
+
+      <!-- Card 3B: Correlações (visível quando >= 14 dias com check-in + logs) -->
+      <div class="card" id="correlations-card" style="display:none;">
+        <div class="section-head">
+          <span class="section-title">Correlações (Check-in × Dieta)</span>
+          <span class="mono" style="font-size:11px; color:var(--text-muted);" id="correlations-base-lbl">14+ dias</span>
+        </div>
+        <div class="corr-list" id="correlations-list"></div>
       </div>
 
       <!-- Card 4: Histórico de Pesagens da Janela -->
@@ -314,13 +352,22 @@
         <option value="Jantar / Ceia">Jantar / Ceia</option>
       </select>
 
-      <label class="field-label">Quantidade</label>
-      <div class="grams-hero">
-        <input type="number" id="food-grams" class="mono" value="100" min="1" step="any" inputmode="decimal" oninput="updateLiveFoodPreview()">
-        <span class="grams-suffix">g</span>
+      <label class="field-label">Modo de lançamento</label>
+      <div class="seg-group launch-mode-group" id="launch-mode-group">
+        <button type="button" class="seg-btn active" data-mode="grams" onclick="setLaunchInputMode('grams')">Gramas</button>
+        <button type="button" class="seg-btn" data-mode="p" onclick="setLaunchInputMode('p')">Proteína</button>
+        <button type="button" class="seg-btn" data-mode="c" onclick="setLaunchInputMode('c')">Carbo</button>
+        <button type="button" class="seg-btn" data-mode="g" onclick="setLaunchInputMode('g')">Gordura</button>
       </div>
 
-      <div class="quick-grams">
+      <label class="field-label" id="launch-qty-label">Quantidade</label>
+      <div class="grams-hero">
+        <input type="number" id="food-grams" class="mono" value="100" min="0.1" step="any" inputmode="decimal" oninput="updateLiveFoodPreview()">
+        <span class="grams-suffix" id="launch-input-suffix">g</span>
+      </div>
+      <div class="launch-equiv-hint mono" id="launch-equiv-hint"></div>
+
+      <div class="quick-grams" id="launch-quick-grams">
         <button type="button" class="btn-sm mono" id="btn-quick-medida" style="display:none;"></button>
         <button type="button" class="btn-sm mono" onclick="adjustGrams(-25)">-25</button>
         <button type="button" class="btn-sm mono" onclick="adjustGrams(-10)">-10</button>
@@ -329,6 +376,15 @@
         <button type="button" class="btn-sm mono" onclick="setGrams(150)">150g</button>
         <button type="button" class="btn-sm mono" onclick="adjustGrams(10)">+10</button>
         <button type="button" class="btn-sm mono" onclick="adjustGrams(25)">+25</button>
+      </div>
+
+      <div class="quick-grams" id="launch-quick-macros" style="display:none;">
+        <button type="button" class="btn-sm mono" onclick="adjustLaunchMacro(-5)">-5</button>
+        <button type="button" class="btn-sm mono" onclick="setGrams(10)">10g</button>
+        <button type="button" class="btn-sm mono" onclick="setGrams(20)">20g</button>
+        <button type="button" class="btn-sm mono" onclick="setGrams(30)">30g</button>
+        <button type="button" class="btn-sm mono" onclick="setGrams(40)">40g</button>
+        <button type="button" class="btn-sm mono" onclick="adjustLaunchMacro(5)">+5</button>
       </div>
 
       <div class="live-preview-card mono" id="live-food-preview"></div>
@@ -415,16 +471,18 @@
   <div class="modal-overlay" id="add-food-modal" onclick="closeAddFoodModal(event)">
     <div class="modal-sheet" onclick="event.stopPropagation()">
       <div class="modal-title">
-        <span>Novo alimento (por 100g)</span>
+        <span id="add-food-modal-title">Novo alimento (por 100g)</span>
         <button type="button" class="modal-close" onclick="closeAddFoodModal()">×</button>
       </div>
 
-      <label class="field-label">Colar do Gemini (opcional)</label>
-      <textarea id="gemini-paste-input" placeholder="Ex: Iogurte Grego Zero | 58 | 10.2 | 3.8 | 0.0" oninput="parsePastedFoodText()"></textarea>
-      <div style="display:flex; gap:8px; margin-bottom:12px;">
-        <button type="button" class="btn-sm" onclick="parsePastedFoodText(true)">Ler texto</button>
-        <button type="button" class="btn-sm" onclick="clearPastedFoodBox()">Limpar</button>
-        <span id="parsed-q1-badge" style="margin-left:auto; align-self:center;"></span>
+      <div id="gemini-paste-wrap">
+        <label class="field-label">Colar do Gemini (opcional)</label>
+        <textarea id="gemini-paste-input" placeholder="Ex: Iogurte Grego Zero | 58 | 10.2 | 3.8 | 0.0" oninput="parsePastedFoodText()"></textarea>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <button type="button" class="btn-sm" onclick="parsePastedFoodText(true)">Ler texto</button>
+          <button type="button" class="btn-sm" onclick="clearPastedFoodBox()">Limpar</button>
+          <span id="parsed-q1-badge" style="margin-left:auto; align-self:center;"></span>
+        </div>
       </div>
 
       <label class="field-label">Nome do alimento</label>
@@ -465,8 +523,83 @@
       </div>
 
       <div class="row-2" style="margin-top:6px;">
-        <button type="button" class="btn-secondary" onclick="confirmAddCustomFood(false)">Salvar</button>
-        <button type="button" class="btn-action" onclick="confirmAddCustomFood(true)">Salvar e lançar</button>
+        <button type="button" class="btn-secondary" id="btn-save-custom-food" onclick="confirmAddCustomFood(false)">Salvar</button>
+        <button type="button" class="btn-action" id="btn-save-launch-custom-food" onclick="confirmAddCustomFood(true)">Salvar e lançar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SHEET 4B: QUICK ADD (Kcal / Macros Avulsos)                           -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay" id="quick-add-modal" onclick="closeQuickAddModal(event)">
+    <div class="modal-sheet" onclick="event.stopPropagation()">
+      <div class="modal-title">
+        <span>Lançamento rápido</span>
+        <button type="button" class="modal-close" onclick="closeQuickAddModal()">×</button>
+      </div>
+
+      <label class="field-label">Refeição</label>
+      <select id="qa-meal">
+        <option value="Café da Manhã">Café da Manhã</option>
+        <option value="Almoço">Almoço</option>
+        <option value="Lanche / Pré-Treino">Lanche / Pré-Treino</option>
+        <option value="Pós-Treino">Pós-Treino</option>
+        <option value="Jantar / Ceia">Jantar / Ceia</option>
+      </select>
+
+      <label class="field-label">Nome (opcional)</label>
+      <input type="text" id="qa-name" placeholder="Ex: Buffet almoço, Salgado avulso">
+
+      <label class="field-label">Calorias (kcal)</label>
+      <div class="grams-hero">
+        <input type="number" id="qa-kcal" class="mono" min="0" step="any" placeholder="0" inputmode="decimal">
+        <span class="grams-suffix">kcal</span>
+      </div>
+
+      <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; margin-bottom:8px;">
+        <div>
+          <label class="field-label" style="color:var(--p-color)">Proteína (g)</label>
+          <input type="number" id="qa-p" class="mono" min="0" step="0.1" placeholder="0" inputmode="decimal" oninput="updateQuickAddKcalPlaceholder()">
+        </div>
+        <div>
+          <label class="field-label" style="color:var(--c-color)">Carbo (g)</label>
+          <input type="number" id="qa-c" class="mono" min="0" step="0.1" placeholder="0" inputmode="decimal" oninput="updateQuickAddKcalPlaceholder()">
+        </div>
+        <div>
+          <label class="field-label" style="color:var(--g-color)">Gordura (g)</label>
+          <input type="number" id="qa-g" class="mono" min="0" step="0.1" placeholder="0" inputmode="decimal" oninput="updateQuickAddKcalPlaceholder()">
+        </div>
+      </div>
+
+      <button type="button" class="btn-action" onclick="confirmQuickAdd()">Lançar rápido</button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SHEET 4C: SCANNER DE CÓDIGO DE BARRAS EAN-13 (CÂMERA + FALLBACK)      -->
+  <!-- ===================================================================== -->
+  <div class="modal-overlay" id="barcode-modal" onclick="closeBarcodeModal(event)">
+    <div class="modal-sheet" onclick="event.stopPropagation()">
+      <div class="modal-title">
+        <span>Ler código de barras (EAN)</span>
+        <button type="button" class="modal-close" onclick="closeBarcodeModal()">×</button>
+      </div>
+
+      <div class="barcode-viewport" id="barcode-viewport">
+        <video id="barcode-video" playsinline autoplay muted></video>
+        <div class="barcode-guide"></div>
+      </div>
+
+      <div class="barcode-status" id="barcode-status">Inicializando câmera...</div>
+
+      <label class="field-label">Ou digite o código EAN manualmente</label>
+      <div class="barcode-manual-row">
+        <input type="text" id="inp-manual-ean" class="mono" inputmode="numeric" placeholder="Ex: 7891000100103" onkeydown="if(event.key==='Enter'){lookupBarcodeEAN();}">
+        <button type="button" class="btn-primary-sm" style="height:44px;" onclick="lookupBarcodeEAN()">Buscar</button>
+      </div>
+      <div id="barcode-notfound-actions" style="display:none; margin-top:10px;">
+        <button type="button" class="btn-secondary" id="btn-barcode-manual-add">Cadastrar manualmente este produto</button>
       </div>
     </div>
   </div>
