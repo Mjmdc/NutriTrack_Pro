@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Base PWA / Maskable background -->
+  <rect width="512" height="512" rx="112" fill="#09090B"/>
+  <!-- Inner squircle container -->
+  <rect x="28" y="28" width="456" height="456" rx="96" fill="#121216" stroke="#27272A" stroke-width="10"/>
+
+  <!-- Subtle background tracks for the 3 macro rings -->
+  <circle cx="256" cy="256" r="156" stroke="#23232B" stroke-width="26"/>
+  <circle cx="256" cy="256" r="114" stroke="#23232B" stroke-width="26"/>
+  <circle cx="256" cy="256" r="72"  stroke="#23232B" stroke-width="26"/>
+
+  <!-- Concentric Macro Progress Rings (starting at 12 o'clock, clockwise) -->
+  <!-- Outer: Proteína (#10B981) ~82% -->
+  <circle cx="256" cy="256" r="156"
+          stroke="#10B981" stroke-width="26" stroke-linecap="round"
+          stroke-dasharray="804 981"
+          transform="rotate(-90 256 256)"/>
+
+  <!-- Middle: Carboidrato (#F59E0B) ~72% -->
+  <circle cx="256" cy="256" r="114"
+          stroke="#F59E0B" stroke-width="26" stroke-linecap="round"
+          stroke-dasharray="516 717"
+          transform="rotate(-90 256 256)"/>
+
+  <!-- Inner: Gordura (#8B5CF6) ~60% -->
+  <circle cx="256" cy="256" r="72"
+          stroke="#8B5CF6" stroke-width="26" stroke-linecap="round"
+          stroke-dasharray="272 453"
+          transform="rotate(-90 256 256)"/>
+</svg>
