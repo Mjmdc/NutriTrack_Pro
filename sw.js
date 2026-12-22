@@ -1,8 +1,9 @@
 // ============================================================================
-// NutriTrack Pro — Service Worker Offline-First (app/sw.js)
+// NutriTrack Pro — Service Worker Offline-First (01. Aplicativo/sw.js)
+// v6-8: Network-First para HTML/CSS/JS (evita HTML novo com CSS velho em cache!)
 // ============================================================================
 
-const CACHE_NAME = "nutritrack-v6-7";
+const CACHE_NAME = "nutritrack-v6-8";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -36,59 +37,70 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function networkFirstWithCacheFallback(req, cacheKey, timeoutMs = 3000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const netRes = await fetch(cacheKey || req, {
+      cache: "no-store",
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (netRes && netRes.ok) {
+      const cache = await caches.open(CACHE_NAME);
+      cache.put(cacheKey || req, netRes.clone());
+      return netRes;
+    }
+  } catch (e) {
+    clearTimeout(timer);
+  }
+  const cached = await caches.match(cacheKey || req, { ignoreSearch: true });
+  return cached || new Response("Offline", { status: 503, statusText: "Offline" });
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
 
-  // 1. Rotas /api/* locais: sempre Network-Only (nunca cachear); ignora cross-origin
+  // 1. Ignora cross-origin (ex.: Open Food Facts)
   if (url.origin !== self.location.origin) return;
+
+  // 2. Rotas /api/* locais: sempre Network-Only (nunca cachear)
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(req, { cache: "no-store" }));
     return;
   }
 
-  // 2. Navegação / HTML: Network-First com timeout 4s (usando URL string, nunca fetch(req, {signal}))
+  // 3. Navegação / HTML: Network-First com timeout 3s
   if (req.mode === "navigate") {
-    event.respondWith((async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      try {
-        const netRes = await fetch("./index.html", {
-          cache: "no-store",
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-        if (netRes && netRes.ok) {
-          const cache = await caches.open(CACHE_NAME);
-          cache.put("./index.html", netRes.clone());
-          return netRes;
-        }
-      } catch (e) {
-        clearTimeout(timer);
-      }
-      const cached = await caches.match("./index.html");
-      return cached || new Response("Offline", { status: 503, statusText: "Offline" });
-    })());
+    event.respondWith(networkFirstWithCacheFallback(req, "./index.html", 3000));
     return;
   }
 
-  // 3. Assets estáticos locais: Cache-First com fallback de rede
-  if (url.origin === self.location.origin) {
-    event.respondWith((async () => {
-      const cached = await caches.match(req);
-      if (cached) return cached;
-      try {
-        const netRes = await fetch(req);
-        if (netRes && netRes.ok) {
-          const cache = await caches.open(CACHE_NAME);
-          cache.put(req, netRes.clone());
-        }
-        return netRes;
-      } catch (e) {
-        return new Response("", { status: 503 });
-      }
-    })());
+  // 4. CSS e JS locais (exceto vendor): Network-First para nunca misturar HTML novo com CSS/JS antigo
+  const isCodeAsset = (url.pathname.endsWith(".css") || url.pathname.endsWith(".js"))
+    && !url.pathname.includes("/vendor/")
+    && !url.pathname.endsWith("/sw.js");
+  if (isCodeAsset) {
+    event.respondWith(networkFirstWithCacheFallback(req, req, 3000));
+    return;
   }
+
+  // 5. Imagens, ícones, manifest e vendor: Cache-First com fallback de rede
+  event.respondWith((async () => {
+    const cached = await caches.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+    try {
+      const netRes = await fetch(req);
+      if (netRes && netRes.ok) {
+        const cache = await caches.open(CACHE_NAME);
+        cache.put(req, netRes.clone());
+      }
+      return netRes;
+    } catch (e) {
+      return new Response("", { status: 503 });
+    }
+  })());
 });
